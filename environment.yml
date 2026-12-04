@@ -1,0 +1,19 @@
+name: sewage-rlx-pipeline
+channels:
+  - conda-forge
+  - bioconda
+  - defaults
+dependencies:
+  - python >=3.10,<3.13
+  - snakemake >=8.0
+  - fastqc >=0.12.1
+  - multiqc >=1.21
+  - bbmap >=39.06
+  - megahit >=1.2.9
+  - seqkit >=2.8.0
+  - prodigal >=2.6.3
+  - abricate >=1.0.1
+  - genomad >=1.8.0
+  - hmmer >=3.4
+  - biopython >=1.83
+  - graphviz
