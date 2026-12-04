@@ -1,0 +1,419 @@
+import os
+
+# ==============================================================================
+# CONFIGURATION & PATHS
+# ==============================================================================
+P = "/home/medinajm/RLXs/global_sewage"
+BINARIES = "/home/medinajm/bin/RLXs"
+
+FASTQ = f"{P}/FASTQ"
+FASTQ_TRIMMED = f"{P}/FASTQ_trimmed"
+FASTQC = f"{P}/fastqc"
+CONTIGS = f"{P}/CONTIGS"
+FIL_CONTIGS = f"{P}/FILTERED_CONTIGS"
+ORFs = f"{P}/ORFs"
+FIL_ORFs = f"{P}/FILTERED_ORFs"
+RLXS = f"{P}/RLX_MOBScan_results"
+ABRICATE_DIR = f"{P}/abricate_results"
+GENOMAD = f"{P}/genomad_results"
+
+ADAPTERS = "/home/medinajm/anaconda3/pkgs/bbmap-39.06-h92535d8_1/opt/bbmap-39.06-1/resources"
+ABRICATE_ENV = "/home/fernando/envs/abricate"
+GENOMAD_ENV = "/home/fernando/envs/genomad"
+GENOMAD_DB = "/home/fernando/envs/genomad/data/genomad_db"
+
+MAX_THREADS = 52
+
+# Toggle stages that were commented out in the original bash script
+RUN_READ_QC_AND_ASSEMBLY = False   # Stages 1a-1d (FastQC, BBDuk, MEGAHIT)
+RUN_GENOMAD = False                # Stage 5 (geNomad classification & summary)
+
+# ==============================================================================
+# SAMPLE DISCOVERY
+# ==============================================================================
+if RUN_READ_QC_AND_ASSEMBLY:
+    SAMPLES, = glob_wildcards(f"{FASTQ}/{{sample}}_R1.fastq.gz")
+else:
+    SAMPLES, = glob_wildcards(f"{CONTIGS}/{{sample}}_MH_scaffolds_min500.fasta.gz")
+
+if not SAMPLES:
+    raise ValueError("No input samples found. Check FASTQ or CONTIGS directory paths.")
+
+# ==============================================================================
+# TARGET RULE
+# ==============================================================================
+TARGETS = [
+    f"{P}/seqkit_stats_filtered_contigs.tsv",
+    f"{P}/ORFs_180_sewage.tsv",
+    f"{P}/RLXs_180_sewage.tsv",
+    expand(f"{ORFs}/{{sample}}.faa.gz", sample=SAMPLES),
+    expand(f"{FIL_ORFs}/{{sample}}_180_fixed.faa.gz", sample=SAMPLES),
+    f"{ABRICATE_DIR}/fixed_sewage_ncbi_99.out",
+]
+
+if RUN_READ_QC_AND_ASSEMBLY:
+    TARGETS.extend([
+        f"{FASTQC}/multiqc_data_RAW/multiqc_report.html",
+        f"{FASTQC}/multiqc_data_TRIMMED/multiqc_report.html",
+    ])
+
+if RUN_GENOMAD:
+    TARGETS.append(f"{GENOMAD}/sewage_summary_spm09.tsv")
+
+
+rule all:
+    input:
+        TARGETS
+
+
+# ==============================================================================
+# 1a-1d) READ QC, ADAPTER TRIMMING & MEGAHIT ASSEMBLY
+# ==============================================================================
+rule fastqc_raw:
+    input:
+        r1=f"{FASTQ}/{{sample}}_R1.fastq.gz",
+        r2=f"{FASTQ}/{{sample}}_R2.fastq.gz",
+    output:
+        zip1=temp(f"{FASTQC}/raw/{{sample}}_R1_fastqc.zip"),
+        html1=temp(f"{FASTQC}/raw/{{sample}}_R1_fastqc.html"),
+        zip2=temp(f"{FASTQC}/raw/{{sample}}_R2_fastqc.zip"),
+        html2=temp(f"{FASTQC}/raw/{{sample}}_R2_fastqc.html"),
+    threads: 4
+    shell:
+        """
+        mkdir -p {FASTQC}/raw
+        fastqc -t {threads} -q --noextract -o {FASTQC}/raw {input.r1} {input.r2}
+        """
+
+
+rule multiqc_raw:
+    input:
+        expand(f"{FASTQC}/raw/{{sample}}_R{{read}}_fastqc.zip", sample=SAMPLES, read=[1, 2]),
+    output:
+        report=f"{FASTQC}/multiqc_data_RAW/multiqc_report.html",
+    params:
+        outdir=f"{FASTQC}/multiqc_data_RAW",
+    shell:
+        """
+        multiqc -f -o {params.outdir} {input}
+        """
+
+
+rule trim_adapters:
+    input:
+        r1=f"{FASTQ}/{{sample}}_R1.fastq.gz",
+        r2=f"{FASTQ}/{{sample}}_R2.fastq.gz",
+    output:
+        r1=f"{FASTQ_TRIMMED}/{{sample}}_R1_trimmed.fastq.gz",
+        r2=f"{FASTQ_TRIMMED}/{{sample}}_R2_trimmed.fastq.gz",
+    params:
+        refs=(
+            f"{ADAPTERS}/adapters.fa,"
+            f"{ADAPTERS}/truseq.fa.gz,"
+            f"{ADAPTERS}/sequencing_artifacts.fa.gz,"
+            f"{ADAPTERS}/phix_adapters.fa.gz,"
+            f"{ADAPTERS}/phix174_ill.ref.fa.gz"
+        ),
+    threads: 8
+    shell:
+        """
+        mkdir -p {FASTQ_TRIMMED}
+        bbduk.sh threads={threads} in={input.r1} in2={input.r2} \
+            out={output.r1} out2={output.r2} overwrite=t ref={params.refs}
+        """
+
+
+rule fastqc_trimmed:
+    input:
+        r1=f"{FASTQ_TRIMMED}/{{sample}}_R1_trimmed.fastq.gz",
+        r2=f"{FASTQ_TRIMMED}/{{sample}}_R2_trimmed.fastq.gz",
+    output:
+        zip1=temp(f"{FASTQC}/trimmed/{{sample}}_R1_trimmed_fastqc.zip"),
+        html1=temp(f"{FASTQC}/trimmed/{{sample}}_R1_trimmed_fastqc.html"),
+        zip2=temp(f"{FASTQC}/trimmed/{{sample}}_R2_trimmed_fastqc.zip"),
+        html2=temp(f"{FASTQC}/trimmed/{{sample}}_R2_trimmed_fastqc.html"),
+    threads: 4
+    shell:
+        """
+        mkdir -p {FASTQC}/trimmed
+        fastqc -t {threads} -q --noextract -o {FASTQC}/trimmed {input.r1} {input.r2}
+        """
+
+
+rule multiqc_trimmed:
+    input:
+        expand(f"{FASTQC}/trimmed/{{sample}}_R{{read}}_trimmed_fastqc.zip", sample=SAMPLES, read=[1, 2]),
+    output:
+        report=f"{FASTQC}/multiqc_data_TRIMMED/multiqc_report.html",
+    params:
+        outdir=f"{FASTQC}/multiqc_data_TRIMMED",
+    shell:
+        """
+        multiqc -f -o {params.outdir} {input}
+        """
+
+
+rule megahit_assemble:
+    input:
+        r1=f"{FASTQ_TRIMMED}/{{sample}}_R1_trimmed.fastq.gz",
+        r2=f"{FASTQ_TRIMMED}/{{sample}}_R2_trimmed.fastq.gz",
+    output:
+        scaffolds=f"{CONTIGS}/{{sample}}_MH_scaffolds_min500.fasta.gz",
+    params:
+        tmpdir=f"{CONTIGS}/{{sample}}_R1_trimmed",
+    threads: 10
+    shell:
+        """
+        rm -rf {params.tmpdir}
+        megahit -t {threads} --min-contig-len 500 -1 {input.r1} -2 {input.r2} -o {params.tmpdir}
+        gzip -c {params.tmpdir}/final.contigs.fa > {output.scaffolds}
+        rm -rf {params.tmpdir}
+        """
+
+
+# ==============================================================================
+# 1e) CONTIG HEADER EDITION & STATS
+# ==============================================================================
+rule edit_contig_headers:
+    input:
+        f"{CONTIGS}/{{sample}}_MH_scaffolds_min500.fasta.gz",
+    output:
+        f"{FIL_CONTIGS}/{{sample}}.fasta.gz",
+    shell:
+        """
+        mkdir -p {FIL_CONTIGS}
+        gzip -dc {input} | awk '
+        BEGIN {{ in_sequence = 0 }}
+        {{
+            if ($0 ~ /^>/) {{
+                in_sequence = 1;
+                match($0, /^>([^ ]+)/, id);
+                match($0, /multi=([0-9.]+)/, multi);
+                print ">" id[1] "|multi=" multi[1];
+            }} else if (in_sequence == 1) {{
+                print $0;
+            }}
+        }}
+        END {{ if (in_sequence == 0) exit 1 }}
+        ' | gzip > {output}
+        """
+
+
+rule contig_stats:
+    input:
+        expand(f"{FIL_CONTIGS}/{{sample}}.fasta.gz", sample=SAMPLES),
+    output:
+        f"{P}/seqkit_stats_filtered_contigs.tsv",
+    shell:
+        """
+        seqkit stats {input} > {output}
+        """
+
+
+# ==============================================================================
+# 2) ORF PREDICTION & FILTERING (> 180 aa)
+# ==============================================================================
+rule predict_orfs:
+    input:
+        f"{FIL_CONTIGS}/{{sample}}.fasta.gz",
+    output:
+        faa=temp(f"{ORFs}/{{sample}}.faa"),
+    shell:
+        """
+        mkdir -p {ORFs}
+        tmp_fa=$(mktemp --suffix=.fasta)
+        tmp_gbk=$(mktemp --suffix=.gbk)
+        gzip -dc {input} > "$tmp_fa"
+        prodigal -i "$tmp_fa" -o "$tmp_gbk" -a {output.faa} -p meta
+        rm -f "$tmp_fa" "$tmp_gbk"
+        """
+
+
+rule filter_and_edit_orfs:
+    input:
+        f"{ORFs}/{{sample}}.faa",
+    output:
+        faa=temp(f"{FIL_ORFs}/{{sample}}_180_fixed.faa"),
+    shell:
+        """
+        mkdir -p {FIL_ORFs}
+        seqkit seq -g -m 180 {input} | awk -v sample_id="{wildcards.sample}" '
+        BEGIN {{ FS = ","; OFS = "|" }}
+        /^>/ {{
+            gsub(/#/, ",", $0)
+            match($0, /^>([^|]+)\|multi=([0-9.]+)_[0-9]+/, arr)
+            contig_id = arr[1]
+            multi_value = arr[2]
+            split($0, fields, ",")
+            X0 = fields[2]
+            Xend = fields[3]
+            gsub(/^ +| +$/, "", X0)
+            gsub(/^ +| +$/, "", Xend)
+            print ">" sample_id "-" contig_id "|" multi_value "|" X0 "|" Xend
+            next
+        }}
+        {{ print $0 }}
+        ' > {output.faa}
+        """
+
+
+rule aggregate_orfs:
+    input:
+        expand(f"{FIL_ORFs}/{{sample}}_180_fixed.faa", sample=SAMPLES),
+    output:
+        f"{P}/ORFs_180_sewage.tsv",
+    shell:
+        """
+        grep -h "^>" {input} | awk '
+        {{
+            gsub(/^>/, "", $1);
+            split($1, parts, "|");
+            split(parts[1], id_parts, "-");
+            print id_parts[1], parts[1] "-" parts[3] "-" parts[4], parts[2], parts[3], parts[4], "ORF"
+        }}' OFS="\t" > {output}
+        """
+
+
+# ==============================================================================
+# 3) RLX PREDICTION (MOBScan) & PROTEIN COMPRESSION
+# ==============================================================================
+rule predict_rlx:
+    input:
+        f"{FIL_ORFs}/{{sample}}_180_fixed.faa",
+    output:
+        outdir=directory(f"{RLXS}/{{sample}}"),
+    params:
+        script=f"{BINARIES}/run_mobscan.py",
+        raw_dir=f"{FIL_ORFs}/{{sample}}_180_fixed",
+    shell:
+        """
+        mkdir -p {RLXS}
+        rm -rf {params.raw_dir} {output.outdir}
+        python3 {params.script} {input} {params.raw_dir}
+        rm -f {params.raw_dir}/mobscan/*.log
+        mv {params.raw_dir} {output.outdir}
+        """
+
+
+rule aggregate_rlx:
+    input:
+        expand(f"{RLXS}/{{sample}}", sample=SAMPLES),
+    output:
+        f"{P}/RLXs_180_sewage.tsv",
+    params:
+        rlx_dir=RLXS,
+    shell:
+        """
+        awk '
+        {{
+            split($1, parts, "|");
+            split(parts[1], id_parts, "-");
+            print id_parts[1], parts[1] "-" parts[3] "-" parts[4], parts[2], parts[3], parts[4], $2
+        }}' OFS="\t" {params.rlx_dir}/*/mobscan/* | sed 's/T4SS_//g;s/profile_//g' > {output}
+        """
+
+
+rule compress_raw_orfs:
+    input:
+        f"{ORFs}/{{sample}}.faa",
+    output:
+        f"{ORFs}/{{sample}}.faa.gz",
+    shell:
+        """
+        gzip -c {input} > {output}
+        """
+
+
+rule compress_filtered_orfs:
+    input:
+        faa=f"{FIL_ORFs}/{{sample}}_180_fixed.faa",
+        rlx_done=f"{RLXS}/{{sample}}",
+    output:
+        f"{FIL_ORFs}/{{sample}}_180_fixed.faa.gz",
+    shell:
+        """
+        gzip -c {input.faa} > {output}
+        """
+
+
+# ==============================================================================
+# 4) ARG PREDICTION (ABRicate)
+# ==============================================================================
+rule predict_args:
+    input:
+        expand(f"{FIL_CONTIGS}/{{sample}}.fasta.gz", sample=SAMPLES),
+    output:
+        f"{ABRICATE_DIR}/sewage_ncbi_99.out",
+    conda:
+        ABRICATE_ENV
+    threads: MAX_THREADS
+    shell:
+        """
+        mkdir -p {ABRICATE_DIR}
+        abricate --threads {threads} --db ncbi --noheader --minid 99 --mincov 99 {input} > {output}
+        """
+
+
+rule parse_args:
+    input:
+        f"{ABRICATE_DIR}/sewage_ncbi_99.out",
+    output:
+        f"{ABRICATE_DIR}/fixed_sewage_ncbi_99.out",
+    shell:
+        """
+        awk '
+        {{
+            split($1, path_parts, "/");
+            sample_id = path_parts[length(path_parts)];
+            sub(/\.fasta\.gz$/, "", sample_id);
+            split($2, contig_parts, "|");
+            contig_id = contig_parts[1];
+            multi_value = contig_parts[2];
+            sub(/^multi=/, "", multi_value);
+            print sample_id, sample_id "-" contig_id "-" $3 "-" $4, multi_value, $3, $4, $6
+        }}' OFS="\t" {input} > {output}
+        """
+
+
+# ==============================================================================
+# 5) CONTIG ORIGIN PREDICTION (geNomad)
+# ==============================================================================
+rule genomad_classify:
+    input:
+        f"{FIL_CONTIGS}/{{sample}}.fasta.gz",
+    output:
+        tsv=f"{GENOMAD}/{{sample}}_out/{{sample}}_marker_classification/{{sample}}_marker_classification.tsv",
+    params:
+        outdir=f"{GENOMAD}/{{sample}}_out",
+        db=GENOMAD_DB,
+    conda:
+        GENOMAD_ENV
+    threads: 16
+    shell:
+        """
+        mkdir -p {GENOMAD}
+        genomad annotate --cleanup --threads {threads} {input} {params.outdir} {params.db}
+        genomad marker-classification --threads {threads} {input} {params.outdir} {params.db}
+        """
+
+
+rule genomad_summary:
+    input:
+        expand(
+            f"{GENOMAD}/{{sample}}_out/{{sample}}_marker_classification/{{sample}}_marker_classification.tsv",
+            sample=SAMPLES,
+        ),
+    output:
+        f"{GENOMAD}/sewage_summary_spm09.tsv",
+    shell:
+        """
+        printf "sample\tn_chr_contigs\tn_pls_contigs\tn_vir_contigs\tn_total_contigs\n" > {output}
+        for f in {input}; do
+            sample=$(basename "$f" _marker_classification.tsv)
+            total=$(awk -F "\t" 'NR>1 {{split($1, a, "="); sum += a[2]}} END {{print sum+0}}' "$f")
+            chr=$(awk -F "\t" 'NR>1 && $2>0.9 {{split($1, a, "="); sum += a[2]}} END {{print sum+0}}' "$f")
+            pls=$(awk -F "\t" 'NR>1 && $3>0.9 {{split($1, a, "="); sum += a[2]}} END {{print sum+0}}' "$f")
+            vir=$(awk -F "\t" 'NR>1 && $4>0.9 {{split($1, a, "="); sum += a[2]}} END {{print sum+0}}' "$f")
+            printf "%s\t%s\t%s\t%s\t%s\n" "$sample" "$chr" "$pls" "$vir" "$total" >> {output}
+        done
+        """
