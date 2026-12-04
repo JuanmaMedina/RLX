@@ -1,0 +1,47 @@
+# ==============================================================================
+# Global Sewage Relaxase (RLX) & ARG Metagenomic Pipeline Configuration
+# ==============================================================================
+
+# Root directories
+project_dir: "/home/medinajm/RLXs/global_sewage"
+binaries_dir: "/home/medinajm/bin/RLXs"
+
+# Subdirectories (relative to project_dir unless absolute)
+paths:
+  fastq: "FASTQ"
+  fastq_trimmed: "FASTQ_trimmed"
+  fastqc: "fastqc"
+  contigs: "CONTIGS"
+  filtered_contigs: "FILTERED_CONTIGS"
+  orfs: "ORFs"
+  filtered_orfs: "FILTERED_ORFs"
+  rlx_results: "RLX_MOBScan_results"
+  abricate_results: "abricate_results"
+  genomad_results: "genomad_results"
+
+# Workflow toggles (optional stages commented out in original bash script)
+stages:
+  run_read_qc_and_assembly: false   # Stages 1a-1d: FastQC, BBDuk, MEGAHIT
+  run_genomad: false                # Stage 5: geNomad plasmid/virus classification
+
+# Tool parameters & databases
+tools:
+  # BBMap built-in keywords ("adapters,phix,artifacts") work portably across Conda installs,
+  # or provide comma-separated paths to custom .fa/.fa.gz files.
+  bbduk_adapters: "adapters,phix,artifacts"
+  megahit_min_contig_len: 500
+  min_orf_aa: 180
+  mobscan_script: "/home/medinajm/bin/RLXs/run_mobscan.py"
+  abricate_db: "ncbi"
+  abricate_min_id: 99
+  abricate_min_cov: 99
+  genomad_db: "/home/fernando/envs/genomad/data/genomad_db"
+  genomad_score_cutoff: 0.9
+
+# Per-rule thread allocations
+threads:
+  fastqc: 4
+  bbduk: 8
+  megahit: 10
+  abricate: 52
+  genomad: 16
