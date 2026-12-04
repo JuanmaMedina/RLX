@@ -1,0 +1,28 @@
+cff-version: 1.2.0
+title: "Global Sewage Metagenomic Relaxase (RLX) and Antibiotic Resistance Gene (ARG) Pipeline"
+message: "If you use this workflow in your research, please cite it using the metadata below."
+type: software
+authors:
+  - family-names: "Medina"
+    given-names: "J. M."
+    alias: "medinajm"
+    # orcid: "https://orcid.org/0000-0000-0000-0000"
+version: "1.0.0"
+date-released: "2026-12-04"
+license: "MIT"
+repository-code: "https://github.com/medinajm/global-sewage-rlx-pipeline"
+keywords:
+  - metagenomics
+  - sewage
+  - relaxase
+  - mobilization
+  - antibiotic-resistance-genes
+  - plasmids
+  - snakemake
+abstract: >-
+  A reproducible Snakemake workflow for quality control, de novo metagenomic
+  assembly (MEGAHIT), open reading frame prediction (Prodigal), relaxase
+  identification (MOBScan), antibiotic resistance gene screening (ABRicate),
+  and mobile genetic element classification (geNomad) across global urban
+  sewage metagenomes (ENA BioProjects PRJEB27621, PRJEB40798, PRJEB40815,
+  and PRJEB40816).
